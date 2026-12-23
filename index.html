@@ -50,7 +50,7 @@ Häufige Änderungen
   [INNENLAYOUT]    Schriftgrößen und Platz der Sticker auf den Innenseiten
   [FLUGBAHN]       Dauer und Form der Runde des Segelfliegers
   [SCHNEE]         Anzahl, Größe, Wind und Falltempo der Flocken
-  [NEIGUNG]        Handysensor und neutrale Ausgangsposition
+  [NEIGUNG]        Automatischer Start, Handysensor und neutrale Ausgangsposition
   [KAMERA]         Stärke der Neigung und Perspektive
   [ANSICHT]        Grenzen für Hochformat, Einzel- und Doppelseite
   [FALTEN]         Öffnen und Schließen der Karte
@@ -68,7 +68,7 @@ Arbeitsweise
   4. Die goldene Kalligrafie ist eine transparente Grafik mit dem Schlüssel
      dedication. Beim Wechsel der Grafik auch den alt-Text anpassen.
   5. Speichern, im Browser neu laden und beide Ansichten ausprobieren.
-     Für den Neigungssensor auf dem Handy die HTTPS-Adresse benutzen.
+     Der Neigungssensor funktioniert auf dem Handy nur über die HTTPS-Adresse.
      Die Einstellungen für Ton und Ansicht bleiben lokal im Browser.
 
 Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
@@ -2125,7 +2125,7 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
       </button>
     </div>
 
-    <!-- Freiwillige Neigung per Gerätesensor. Der Hinweis darunter meldet Probleme. -->
+    <!-- Neigung per Gerätesensor ein- und ausschalten. Der Hinweis darunter meldet Probleme. -->
     <button id="sensor" hidden aria-pressed="false" aria-label="Geräteneigung einschalten">
       <svg viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" />
@@ -4408,8 +4408,16 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
       sensor.hidden = !touch;
       let active = false,
         origin = null,
+        leise = true,
         waitForSignal,
         messageTimer;
+      // Wer die Neigung selbst ausschaltet, bekommt sie beim nächsten Besuch nicht wieder automatisch.
+      const neigungSpeicher = 'weihnachtskarte-luis.kurz.neigung';
+      function neigungMerken(wert) {
+        try {
+          localStorage.setItem(neigungSpeicher, wert);
+        } catch {}
+      }
 
       // Kurze Rückmeldung zum Ton oder zur Neigung, ohne den Lesefluss zu unterbrechen.
       function notify(msg) {
@@ -4432,17 +4440,27 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
         const a = x * Math.cos(angle) + y * Math.sin(angle),
           b = y * Math.cos(angle) - x * Math.sin(angle);
         if (!origin || origin.angle !== angle) {
-          origin = { a, b, z, angle };
+          origin = { a, b, z, angle, zeit: e.timeStamp };
           clearTimeout(waitForSignal);
-          notify('Neigung aktiv · Diese Haltung ist die Mitte.');
+          if (!leise) notify('Neigung aktiv · Diese Haltung ist die Mitte.');
+          leise = true;
         }
+        // Die Mitte folgt der Haltung ganz langsam. Wer sich zurücklehnt oder das
+        // Handy anders hält, sieht die Karte nach einigen Sekunden wieder gerade.
+        const folgen = 1 - Math.exp(-clamp(e.timeStamp - origin.zeit, 0, 200) / 9000);
+        origin.zeit = e.timeStamp;
+        origin.a = mix(origin.a, a, folgen);
+        origin.b = mix(origin.b, b, folgen);
+        origin.z = mix(origin.z, z, folgen);
         if (busy || drag) return;
         const base = Math.atan2(origin.b, origin.z);
         const pitch = Math.atan2(b, z) - base;
         const flatX = a - origin.a;
         const vertical = Math.sin(pitch) * Math.max(0.35, Math.hypot(b, z));
         const map = (v) => Math.sign(v) * Math.tanh(Math.max(0, Math.abs(v) - 0.009) * 2.65);
-        tilt(map(flatX), map(vertical));
+        // Stärke beim Kippen des Geräts: 1 entspricht dem Neigen mit dem Finger.
+        const kraft = open ? 1.2 : 1.7;
+        tilt(map(flatX) * kraft, map(vertical) * kraft);
       }
 
       // Sensor ausschalten und den Deckel langsam zurück in die Ausgangslage bewegen.
@@ -4457,36 +4475,71 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
         tilt(0, 0);
       }
 
-      // Die Systemfreigabe für die Neigung wird nur nach einem bewussten Tipp angefragt.
-      sensor.onclick = async () => {
-        if (active) {
-          disable();
-          notify('Neigung aus');
-          return;
-        }
+      // Sensor einschalten. Beim automatischen Start bleiben alle Hinweise aus.
+      // Rückgabe false heißt: Der Browser hat den Zugriff (noch) nicht erlaubt.
+      async function enable(automatisch) {
         try {
           if (!window.isSecureContext || !window.DeviceOrientationEvent) throw Error();
           if (typeof DeviceOrientationEvent.requestPermission === 'function') {
             const reply = await DeviceOrientationEvent.requestPermission();
             if (reply !== 'granted') throw Error();
           }
+          if (active) return true;
           active = true;
           origin = null;
+          leise = automatisch;
           sensor.setAttribute('aria-pressed', 'true');
           sensor.setAttribute('aria-label', 'Geräteneigung ausschalten');
           sensor.lastElementChild.textContent = 'Neigung an';
           window.addEventListener('deviceorientation', handleTiltSample, { passive: true });
+          clearTimeout(waitForSignal);
           waitForSignal = setTimeout(() => {
             if (!origin) {
               disable();
-              notify('Kein Sensorsignal. Zum Neigen mit dem Finger ziehen.');
+              if (!automatisch) notify('Kein Sensorsignal. Zum Neigen mit dem Finger ziehen.');
             }
           }, 3500);
+          return true;
         } catch {
+          if (!automatisch) {
+            disable();
+            notify('Sensor nicht verfügbar. Zum Neigen mit dem Finger ziehen.');
+          }
+          return false;
+        }
+      }
+      sensor.onclick = () => {
+        if (active) {
           disable();
-          notify('Sensor nicht verfügbar. Zum Neigen mit dem Finger ziehen.');
+          neigungMerken('aus');
+          notify('Neigung aus');
+        } else {
+          neigungMerken('an');
+          enable(false);
         }
       };
+
+      // Die Karte kippt von allein mit dem Gerät mit. Viele Android-Browser
+      // erlauben das sofort. iPhone, iPad und neuere Chrome-Versionen fragen einmal
+      // nach. Die Frage erscheint beim ersten Antippen der Karte oder eines Knopfes.
+      async function neigungStarten() {
+        let gewuenscht = touch && !reduced.matches;
+        try {
+          if (localStorage.getItem(neigungSpeicher) === 'aus') gewuenscht = false;
+        } catch {}
+        if (!gewuenscht || active) return;
+        if (document.hidden) {
+          document.addEventListener('visibilitychange', neigungStarten, { once: true });
+          return;
+        }
+        if (await enable(true)) return;
+        if (typeof window.DeviceOrientationEvent?.requestPermission !== 'function') return;
+        document.addEventListener('click', function fragen(e) {
+          if (e.target.closest('a')) return;
+          document.removeEventListener('click', fragen);
+          if (!active && !e.target.closest('#sensor')) enable(true);
+        });
+      }
 
       // [ANSICHT] Grundlage sind 560 × 500 Pixel. Auf schmalen Handys können die Seiten übereinander stehen.
       function measure() {
@@ -4608,10 +4661,11 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
         if (Math.abs(rx - tx) + Math.abs(ry - ty) > 0.002) raf = requestAnimationFrame(glide);
       }
 
-      // Maus und Sensor verwenden dieselbe Skala von minus eins bis plus eins.
+      // Maus und Finger reichen von minus eins bis plus eins, der Sensor etwas weiter.
       function tilt(x, y) {
-        tx = clamp(y, -1, 1);
-        ty = clamp(x, -1, 1);
+        const rand = active ? 1.7 : 1;
+        tx = clamp(y, -rand, rand);
+        ty = clamp(x, -rand, rand);
         if (!busy && !raf) raf = requestAnimationFrame(glide);
       }
 
@@ -4995,6 +5049,7 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
         for (const s of sheets) if (Number(s.style.opacity) < 0.01) s.style.opacity = '0';
         await frame();
         document.body.classList.remove('loading');
+        neigungStarten();
       });
 
       // [PROGRAMM] Das Ziel steht nur einmal im HTML, beim Link mit class="musicTicket".
