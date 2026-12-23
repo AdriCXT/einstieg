@@ -47,6 +47,7 @@ Häufige Änderungen
   [BLUMEN]         Position, Größe, Drehung und Höhe der einzelnen Motive
   [GOLD]           Streifen, Sterne und deren Lichtreflexe
   [EINBAND]        Grüntöne, Goldrand und Schatten des Covers
+  [RAHMEN]         Farbverlauf des grünen Rahmens auf den Innenseiten
   [INNENLAYOUT]    Schriftgrößen und Platz der Sticker auf den Innenseiten
   [FLUGBAHN]       Dauer und Form der Runde des Segelfliegers
   [SCHNEE]         Anzahl, Größe, Wind und Falltempo der Flocken
@@ -903,6 +904,38 @@ Die Markierungen und die Kommentare sind nur im Quellcode sichtbar.
       .back {
         background-color: #0a7064;
         background-image: var(--grain), linear-gradient(121deg, #13b2aa 2%, #00897f 41%, #0a5946 78%, #0b4433 100%);
+      }
+      /* [RAHMEN] Der grüne Rahmen innen ist an den beiden äußeren Ecken jeder Seite dunkel und
+         wird zum Falz hin heller. Liegen die Seiten auf dem Handy untereinander, dreht der Verlauf mit. */
+      #inside {
+        --ecke-a: 0% 0%;
+        --ecke-b: 0% 100%;
+        --zum-falz: to right;
+        --form: 85% 50%;
+      }
+      #right {
+        --ecke-a: 100% 0%;
+        --ecke-b: 100% 100%;
+        --zum-falz: to left;
+        --form: 85% 50%;
+      }
+      .standing:has(#spread[aria-pressed='true']) #inside {
+        --ecke-b: 100% 0%;
+        --zum-falz: to bottom;
+        --form: 50% 85%;
+      }
+      .standing:has(#spread[aria-pressed='true']) #right {
+        --ecke-a: 0% 100%;
+        --zum-falz: to top;
+        --form: 50% 85%;
+      }
+      :is(#inside, #right),
+      :is(#inside, #right) > :is(.base, .back) {
+        background-color: #0a7064;
+        background-image:
+          var(--grain), radial-gradient(ellipse var(--form) at var(--ecke-a), #044232 4%, #064b3bcc 38%, transparent),
+          radial-gradient(ellipse var(--form) at var(--ecke-b), #044232 4%, #064b3bcc 38%, transparent),
+          linear-gradient(var(--zum-falz), #0a6a5c, #0b8d82 45%, #16b8ae);
       }
       .base,
       .back {
